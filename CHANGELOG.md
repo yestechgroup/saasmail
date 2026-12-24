@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Undo Send.** Every Send button (new mail, reply, reply all, forward, chat quick reply) holds the message for a few seconds with an Undo button; the composer closes at once and Undo reopens it with what you wrote. A failed send reopens it with the error, and the draft is kept until the message has gone. Set the delay (Off, 5, 10, 20 or 30 seconds; 5 by default) in **Settings → Sending**, or in the Gmail and Outlook layouts' settings. See [Undo Send](docs/appearance.md#undo-send).
 - **Whole-folder actions.** **Mark all as read** marks every unread conversation in the current folder and filters on the server, not just the loaded page, and **Select all N** applies archive, snooze, star, Trash, restore and mark as read to every matching conversation. New: `GET /api/people/grouped/ids`.
 - **Correct a conversation's tab.** **Move to tab → Primary / Promotions / Social / Updates** (Gmail: Move to Primary…, Outlook: Move to Focused / Other) always files that sender's mail in the tab you pick, for you only. The default layout also gets an **All tabs** filter. New: `PUT /api/people/category`.
+- **Transactional template sends.** `POST /api/email-templates/{slug}/send` takes `transactional` (default `false`), as `POST /api/send` does: it bypasses the suppression list and adds no unsubscribe headers or footer. Use it for templated mail the recipient must get, such as receipts and account notices.
 
 ### Changed
 
