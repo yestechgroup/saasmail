@@ -388,6 +388,10 @@ const sendTemplateRoute = createRoute({
             to: z.string().email(),
             fromAddress: z.string().email(),
             variables: templateVariablesSchema.optional().default({}),
+            transactional: z.boolean().optional().default(false).openapi({
+              description:
+                "When true, bypasses the suppression list and adds no unsubscribe headers or footer (for mail the recipient must get, like receipts and account notices). Defaults to false, which respects the suppression list.",
+            }),
           }),
         },
       },
@@ -425,7 +429,7 @@ const sendTemplateRoute = createRoute({
 emailTemplatesRouter.openapi(sendTemplateRoute, async (c) => {
   const db = c.get("db");
   const { slug } = c.req.valid("param");
-  const { to, fromAddress, variables } = c.req.valid("json");
+  const { to, fromAddress, variables, transactional } = c.req.valid("json");
 
   const result = await sendTemplate({
     db,
@@ -434,6 +438,7 @@ emailTemplatesRouter.openapi(sendTemplateRoute, async (c) => {
     to,
     fromAddress,
     variables,
+    transactional,
     allowed: c.get("allowedInboxes")!,
   });
 

@@ -7,9 +7,14 @@ import { sentEmails } from "../db/sent-emails.schema";
 import { createEmailSender } from "./email-sender";
 import { formatFromAddress } from "./format-from-address";
 import { assertInboxAllowed, type AllowedInboxes } from "./inbox-permissions";
-import { renderTemplate, type TemplateVariables } from "./interpolate";
+import {
+  renderTemplate,
+  UNSUBSCRIBE_URL_PLACEHOLDER,
+  type TemplateVariables,
+} from "./interpolate";
 import { generateMessageId } from "./message-id";
 import { sendViaOutbox, type OutboxOutcome } from "./outbox";
+import { fillUnsubscribeUrl, unsubscribeUrlFor } from "./send";
 
 export type SendTemplateParams = {
   db: DrizzleD1Database<any>;
@@ -18,6 +23,8 @@ export type SendTemplateParams = {
   to: string;
   fromAddress: string;
   variables: TemplateVariables;
+  /** Skip the suppression list, the unsubscribe headers and the footer. */
+  transactional?: boolean;
   allowed: AllowedInboxes;
 };
 
@@ -53,7 +60,7 @@ export type SendTemplateResult = SendTemplateSuccess | SendTemplateFailure;
 export async function sendTemplate(
   params: SendTemplateParams,
 ): Promise<SendTemplateResult> {
-  const { db, env, slug, variables, allowed } = params;
+  const { db, env, slug, variables, transactional, allowed } = params;
 
   // Canonicalize before authorizing AND before storing, as the send routes do.
   // assertInboxAllowed folds case, so `Support@x.com` passes — but persisting
@@ -98,7 +105,15 @@ export async function sendTemplate(
   }
 
   const renderedSubject = rendered.subject;
-  const renderedHtml = rendered.bodyHtml;
+  let renderedHtml = rendered.bodyHtml;
+  // The send helper leaves a transactional body alone, but a template that
+  // places {{unsubscribe_url}} still needs a working link.
+  if (transactional && renderedHtml.includes(UNSUBSCRIBE_URL_PLACEHOLDER)) {
+    renderedHtml = fillUnsubscribeUrl(
+      renderedHtml,
+      await unsubscribeUrlFor(to, env),
+    );
+  }
 
   const sender = createEmailSender(env);
   const id = nanoid();
@@ -115,6 +130,7 @@ export async function sendTemplate(
     subject: renderedSubject,
     html: renderedHtml,
     headers: { "Message-ID": messageId },
+    transactional,
   });
 
   // Recipient is on the suppression list — no transport call, no sent_emails

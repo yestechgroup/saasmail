@@ -487,6 +487,119 @@ describe("email templates router", () => {
     });
   });
 
+  describe("POST /api/email-templates/:slug/send with transactional", () => {
+    // DemoSender, so a send succeeds without a provider.
+    beforeEach(() => {
+      (env as any).DEMO_MODE = "1";
+    });
+
+    afterEach(() => {
+      (env as any).DEMO_MODE = "0";
+    });
+
+    async function suppress(email: string) {
+      await getDb().insert(suppressions).values({
+        id: "sup-tx",
+        email,
+        reason: "unsubscribe",
+        source: "test",
+        note: null,
+        createdAt: 1,
+      });
+    }
+
+    function send(payload: Record<string, unknown>) {
+      return authFetch("/api/email-templates/notice/send", {
+        apiKey,
+        method: "POST",
+        body: JSON.stringify({
+          to: "ana@example.com",
+          fromAddress: "support@example.com",
+          ...payload,
+        }),
+      });
+    }
+
+    it("reaches an unsubscribed recipient, with no footer", async () => {
+      await createTestTemplate({
+        slug: "notice",
+        subject: "Notice",
+        bodyHtml: "<p>Ready</p>",
+      });
+      await suppress("ana@example.com");
+
+      const res = await send({ transactional: true });
+      expect(res.status).toBe(201);
+      const data = (await res.json()) as any;
+      expect(data.status).toBe("sent");
+      expect(data.delivered).toEqual(["ana@example.com"]);
+      expect(data.suppressed).toEqual([]);
+
+      const rows = await getDb().select().from(sentEmails);
+      expect(rows).toHaveLength(1);
+      expect(rows[0].bodyHtml).toBe("<p>Ready</p>");
+    });
+
+    it("still suppresses when transactional is false", async () => {
+      await createTestTemplate({
+        slug: "notice",
+        subject: "Notice",
+        bodyHtml: "<p>Ready</p>",
+      });
+      await suppress("ana@example.com");
+
+      const res = await send({ transactional: false });
+      expect(((await res.json()) as any).status).toBe("suppressed");
+      expect(await getDb().select().from(sentEmails)).toHaveLength(0);
+    });
+
+    it("fills a link the template places itself", async () => {
+      await createTestTemplate({
+        slug: "notice",
+        subject: "Notice",
+        bodyHtml: '<a href="{{unsubscribe_url}}">Stop</a>',
+      });
+
+      const res = await send({ transactional: true });
+      expect(res.status).toBe(201);
+      const rows = await getDb().select().from(sentEmails);
+      expect(rows[0].bodyHtml).toMatch(
+        /^<a href="https?:\/\/[^"]+\/unsubscribe\?token=[^"]+">Stop<\/a>$/,
+      );
+    });
+
+    it("queues without unsubscribe headers and keeps the flag for retries", async () => {
+      (env as any).DEMO_MODE = "0";
+      const savedKey = (env as any).RESEND_API_KEY;
+      const savedEmail = (env as any).EMAIL;
+      (env as any).RESEND_API_KEY = undefined;
+      (env as any).EMAIL = undefined;
+      try {
+        await createTestTemplate({
+          slug: "notice",
+          subject: "Notice",
+          bodyHtml: "<p>Ready</p>",
+        });
+        expect((await send({ transactional: true })).status).toBe(201);
+        const [row] = await getDb().select().from(outboxEmails);
+        expect(row.transactional).toBe(1);
+        expect(row.headers).not.toContain("List-Unsubscribe");
+      } finally {
+        (env as any).RESEND_API_KEY = savedKey;
+        (env as any).EMAIL = savedEmail;
+      }
+    });
+
+    it("rejects a value that is not a boolean", async () => {
+      await createTestTemplate({
+        slug: "notice",
+        subject: "Notice",
+        bodyHtml: "<p>Ready</p>",
+      });
+      expect((await send({ transactional: "yes" })).status).toBe(400);
+    });
+  });
+
   describe("send-test outbox integration", () => {
     it("keeps a failed outbox row when no provider is configured", async () => {
       (env as any).DEMO_MODE = "0";
